@@ -401,6 +401,69 @@ class TestSaveSourceTitlePreservation:
 
     @pytest.mark.asyncio
     @patch("open_notebook.graphs.source.Source.get")
+    async def test_missing_extracted_title_falls_back_to_url(self, mock_get):
+        """Successful URL extraction without a title uses the URL as fallback."""
+        from content_core.common import ExtractionOutput
+
+        from open_notebook.graphs.source import SourceState, save_source
+
+        mock_source = MagicMock(spec=Source)
+        mock_source.title = "Processing..."
+        mock_source.save = AsyncMock()
+        mock_get.return_value = mock_source
+
+        url = "https://example.com/article"
+
+        state = {
+            "source_id": "source:123",
+            "content_state": {"url": url, "file_path": None},
+            "extraction": ExtractionOutput(title="", content="Article content"),
+            "embed": False,
+            "apply_transformations": [],
+        }
+
+        await save_source(cast(SourceState, state))
+
+        assert mock_source.title == url
+        mock_source.save.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    @patch("open_notebook.graphs.source.repo_query", new_callable=AsyncMock)
+    @patch("open_notebook.graphs.source.Source.get")
+    async def test_missing_extracted_title_clears_placeholder_for_pasted_text(
+        self, mock_get, mock_query
+    ):
+        """Successful pasted-text extraction without a title clears the placeholder."""
+        from content_core.common import ExtractionOutput
+
+        from open_notebook.graphs.source import SourceState, save_source
+
+        mock_source = MagicMock(spec=Source)
+        mock_source.title = "Processing..."
+        mock_source.save = AsyncMock()
+        mock_get.return_value = mock_source
+
+        state = {
+            "source_id": "source:123",
+            "content_state": {"content": "This is some pasted text."},
+            "extraction": ExtractionOutput(title="", content="Extracted text"),
+            "embed": False,
+            "apply_transformations": [],
+        }
+
+        await save_source(cast(SourceState, state))
+
+        assert mock_source.title is None
+        mock_source.save.assert_awaited_once()
+
+        mock_query.assert_awaited_once()
+        query, params = mock_query.await_args.args
+
+        assert "SET title = NONE WHERE title = $placeholder" in query
+        assert params["placeholder"] == "Processing..."
+
+    @pytest.mark.asyncio
+    @patch("open_notebook.graphs.source.Source.get")
     async def test_none_title_replaced(self, mock_get):
         """None title IS replaced by extracted title."""
         from content_core.common import ExtractionOutput
